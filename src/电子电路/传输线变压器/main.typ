@@ -333,7 +333,6 @@ $
 )
 
 
-
 ==== 阻抗圆图数学原理
 
 阻抗圆图是一个特殊坐标系，基于对表示某点等效输入阻抗的笛卡尔坐标系进行复变换得到，其映射过程如下所示
@@ -382,8 +381,393 @@ $
 
 所以，一系列电阻电抗圆的交点即表明一个阻抗值，又表明对应该点的反射系数。
 
-==== 阻抗圆图实用使用方法
+== 规则波导
 
+=== 矩形规则波导的电磁表达式
+
+波导是一种将电磁波能量从一个地方传到另一个地方的器件，常见的形式有中空的金属管体，腔体内电磁波在腔体边界发生反射，而不是耗散到空间中，这使得电磁波能损失较小地从管道的一端传递到另一端。
+
+规则波导指的是横截面几何形状，尺寸和填充媒质在轴线方向都不改变的均匀直波导。
+
+常见的波导有矩形波导，在矩形波导内部区域，没有自由电荷、没有电流、填充有 $mu, epsilon$ 的理想均匀各向同性介质。将矩形长为 $a$ 的长边置放在 $x$ 方向，短边 $b$ 置放在 $y$ 方向。
+
+#figure(image("images/波导横截面.png", width: 75%),
+  caption: [
+    波导横截面示意图
+  ]
+)
+
+在这个区域内，无源的麦克斯韦方程组为
+$
+cases(
+nabla times E = - mu (partial H) / (partial t),
+nabla times H = epsilon (partial E) / (partial t)
+nabla dot E = 0,
+nabla dot H = 0
+)
+$
+
+对法拉第电磁感应定理取旋度
+$
+nabla times (nabla times E) = - mu (partial (nabla times H)) / (partial t) = - mu epsilon (partial^2 E) / (partial t^2)
+$
+
+旋度的矢量恒等式有
+$
+nabla times (nabla times E) = nabla (nabla dot E) - laplace E = - laplace E)
+$
+
+所以原表达式化为
+$
+nabla^2 E - mu epsilon (partial^2 E) / (partial t^2) = 0
+$
+
+假设 $E(vec(r), t) = "Re"[E(vec(r)) exp(j omega t)]$，那么 $partial^2 E / partial t^2 = - omega^2 E$，所以方程化为
+$
+nabla^2 E + k^2 E = 0
+$
+其中 $k = omega sqrt(mu epsilon)$，称为相位常数。
+
+波导壁是理想导体，所以切向电场强度 $hat(t) times E$ 为 $0$，同时法向磁感应强度 $hat(n) dot B$ 为 $0$。
+
+所以，对于矩形波导而言，其边界条件是
+$
+cases(
+  E_y = 0 "," E_z = 0 quad & (x = 0 "或" x = a)
+  E_x = 0 "," E_z = 0 quad & (y = 0 "或" y = b)
+)
+$
+
+对于已知的亥姆霍次方程和边界条件，可以设法采用分离变量法求解。设 $E = psi(x, y) e^(j (omega t - beta z))$，其中 $psi(x, y) = hat(x) psi_x (x, y) + hat(y) psi_y (x, y) + hat(z) psi_z (x, y)$。#footnote[波的群速度表示为波的波包（包络信息）在介质中的传递速度，相速度指的是等相位面的传递速度；在这里，相速度此处设为 $v = omega / beta$，群速度此处为 $v_g = d omega / d beta = beta / (omega mu epsilon)$，群速度是波信息传递的速度。]
+
+那么
+$
+nabla^2 E = [(nabla^2 psi_x - beta^2 psi_x) hat(x) + (nabla^2 psi_y - beta^2 psi_y) hat(y) + (nabla^2 psi_z - beta^2 psi_z) hat(z)] e^(j (omega t - beta z))
+$
+其中 $- beta^2 psi_i$ 项来源于对 $e^(j (omega t - beta z))$ 的 $z$ 方向导数。
+
+所以亥姆霍次方程可以分解到
+
+$
+nabla^2 psi_x (x, y) + (k^2 - beta^2) psi_x (x, y) = 0 \
+nabla^2 psi_y (x, y) + (k^2 - beta^2) psi_y (x, y) = 0 \
+nabla^2 psi_z (x, y) + (k^2 - beta^2) psi_z (x, y) = 0
+$
+
+方程对应的分离变量法通解是
+$
+psi_i = (A cos(k_x x) + B sin(k_x x)) (C cos(k_y y) + D sin(k_y y)) \
+k_x^2 + k_y^2 = k^2 - beta^2
+$
+
+同样地，对于磁场 $H = phi(x, y) e^(j (omega t - beta z))$ 而言，也有
+$
+nabla^2 phi_x (x, y) + (k^2 - beta^2) phi_x (x, y) = 0 \
+nabla^2 phi_y (x, y) + (k^2 - beta^2) phi_y (x, y) = 0 \
+nabla^2 phi_z (x, y) + (k^2 - beta^2) phi_z (x, y) = 0
+$
+
+方程对应的分离变量法通解同理。
+
+=== 矩形规则波导的波型
+
+==== 不同场量之间的推演关系
+
+麦克斯韦方程表明
+$
+nabla times E = - mu (partial H) / (partial t) = - j omega mu H \
+nabla times H = epsilon (partial E) / (partial t) = j omega epsilon E
+$
+
+其中 $E = psi e^(j (omega t - beta z)), H = phi e^(j (omega t - beta z))$。
+
+旋度的表达式是
+$
+nabla times (P, Q, R) =
+mat(
+  hat(i), hat(j), hat(k);
+  (partial / (partial x)), (partial / (partial y)), (partial / (partial z));
+  P, Q, R;
+)
+$
+
+按照这个表达式拆解 $E$ 和 $H$，然后整理可以得到
+$
+psi_x = -j / (k_c^2) (beta (partial psi_z) / (partial x) + omega mu (partial phi_z) / (partial y)) \
+psi_y = -j / (k_c^2) (beta (partial psi_z) / (partial y) - omega mu (partial phi_z) / (partial x)) \
+phi_x = j / (k_c^2) (omega epsilon (partial psi_z) / (partial y) - beta (partial phi_z) / (partial x)) \
+phi_y = -j / (k_c^2) (omega epsilon (partial psi_z) / (partial x) + beta (partial phi_z) / (partial y))
+$
+其中 $k_c^2 = k^2 - beta^2$。
+
+可以发现，若 $(psi_z, phi_z)$ 已知，则可以推导出其它的场量，进而解得波导内的电磁分布。
+
+==== TM 波型
+
+解第一组方程
+$
+nabla^2 psi_x (x, y) + k_c^2 psi_x (x, y) = 0 \
+nabla^2 psi_y (x, y) + k_c^2 psi_y (x, y) = 0 \
+nabla^2 psi_z (x, y) + k_c^2 psi_z (x, y) = 0
+$
+
+对于切向电场为 0 的电场限制条件，有
+$
+psi_z (0, y) = psi_z (a, y) = psi_z (x, 0) = psi_z (x, b) = 0
+$
+
+于是代入通解得到
+$
+psi_z = E_0 sin((m pi x) / a) sin((n pi y) / b)
+$
+且 $k_c^2 = ((m pi) / a)^2 + ((n pi) / b)^2; m, n >= 1$（若 $m$ 或 $n$ 取 0，正弦因子恒为零，只剩平凡解，故排除）。
+
+如果令 $phi_z equiv 0$，那么可以直接导出其它所有的分量，即为
+$
+psi_x = -j (beta m pi) / (k_c^2 a) E_0 cos((m pi x) / a) sin((n pi y) / b) \
+psi_y = -j (beta n pi) / (k_c^2 b) E_0 sin((m pi x) / a) cos((n pi y) / b) \
+phi_x = j (omega epsilon n pi) / (k_c^2 b) E_0 sin((m pi x) / a) cos((n pi y) / b) \
+phi_y = -j (omega epsilon m pi) / (k_c^2 a) E_0 cos((m pi x) / a) sin((n pi y) / b)
+$
+
+切向电场 $psi_y$（$x$ 壁）和 $psi_x$（$y$ 壁）因正弦因子在壁面上取 0，磁场法向分量 $phi_x$（$x$ 壁）和 $phi_y$（$y$ 壁）亦然，边界条件可以满足。
+
+称这类 $phi_z equiv 0$ 的波型为 TM 波型，即横磁波（磁场没有纵向分量）。
+
+==== TE 波型
+
+解第二组方程
+$
+nabla^2 phi_x (x, y) + k_c^2 phi_x (x, y) = 0 \
+nabla^2 phi_y (x, y) + k_c^2 phi_y (x, y) = 0 \
+nabla^2 phi_z (x, y) + k_c^2 phi_z (x, y) = 0
+$
+
+对于切向电场为 0 的电场限制条件，注意 $psi_z$ 在壁面上处处切向、恒为 0，因此它沿壁面方向的导数也为 0。将推演关系代入壁面上切向分量 $psi_y$（$x$ 壁）和 $psi_x$（$y$ 壁）的限制条件，含 $psi_z$ 的项消失，条件转化为 $phi_z$ 在壁面上的法向导数为 0，即
+$
+cases(
+  (partial phi_z) / (partial x) = 0 quad & (x = 0 "或" x = a),
+  (partial phi_z) / (partial y) = 0 quad & (y = 0 "或" y = b)
+)
+$
+
+于是代入通解得到
+$
+phi_z = H_0 cos((m pi x) / a) cos((n pi y) / b)
+$
+且 $k_c^2 = ((m pi) / a)^2 + ((n pi) / b)^2; m, n >= 0, (m, n) != (0, 0)$。
+
+这里与 TM 波型不同，$m$ 或 $n$ 允许取 0，因为余弦因子退化为非零常数时解仍然非平凡；但 $m = n = 0$ 时 $phi_z$ 为常数，全部场量恒为 0，故 TM 波型不允许 $m$ 或 $n$ 为 0。
+
+如果令 $psi_z equiv 0$，那么可以直接导出其它所有的分量，即为
+$
+phi_x = j (beta m pi) / (k_c^2 a) H_0 sin((m pi x) / a) cos((n pi y) / b) \
+phi_y = j (beta n pi) / (k_c^2 b) H_0 cos((m pi x) / a) sin((n pi y) / b) \
+psi_x = j (omega mu n pi) / (k_c^2 b) H_0 cos((m pi x) / a) sin((n pi y) / b) \
+psi_y = -j (omega mu m pi) / (k_c^2 a) H_0 sin((m pi x) / a) cos((n pi y) / b)
+$
+
+可以逐壁验证：切向电场 $psi_y$（$x$ 壁）和 $psi_x$（$y$ 壁）因正弦因子在壁面上取 0（或恒为 0），磁场法向分量 $phi_x$（$x$ 壁）和 $phi_y$（$y$ 壁）亦然，边界条件全部自动满足；而 $phi_z$ 在壁上为切向分量，不必为零，它对应壁面电流。
+
+称这类 $psi_z equiv 0$ 的波型为 TE 波型，即横电波（电场没有纵向分量）。
+
+==== 混合波形
+
+TM 波型是所有符合 $(psi_z, 0)$ 集合的解，TE 波型是所有符合 $(0, phi_z)$ 集合的解。根据电磁场的叠加特性，所以 $(psi_z, phi_z)$ 也将符合波导的传输模式，这便是混合波型。
+
+综上所述，波导的传输模式共有三种，分别为 TM 波型、TE 波型和混合波型。其中，对于参数 $m, n$ 的 TM 或 TE 波型，写作 TMmn 或 TEmn。在矩形波导中，最常用的波型是 TE10 波型，即 $m = 1, n = 0$ 的 TE 波型。其原因稍后谈及。
+
+=== 矩形规则波导传导波的性质
+
+==== 传导波的相速，群速和波长
+
+传导波的相速是等相位面的轴向移动速度
+$
+v_p = omega / beta
+$
+
+如果代入 $k = (2pi)/lambda, k_c = (2pi)/lambda_c, omega = (2pi v)/lambda$，则有
+$
+v_p = v / sqrt(1 - (lambda / lambda_c)^2)
+$
+
+群速是波包的轴向移动速度
+$
+v_g = (d omega) / (d beta)
+$
+
+通过将 $beta = sqrt(omega^2 mu epsilon - k_c^2)$，进行导数 $(d beta) / (d omega)$ 的计算
+$
+v_g = v sqrt(1 - (lambda / lambda_c)^2)
+$
+
+$v_g$ 是真实的信息传播速度，因为对于调制波形而言，其信息蕴含在包络中。
+
+类似于自由空间中的电磁波#footnote[自由空间指的是均匀无耗媒质中自由传播的电磁波，这类电磁波在传播方向上不具有电场、磁场，也称为 TEM 波，电磁场与电磁波的知识表明 $Z_"TEM" = sqrt(mu / epsilon)$]，TE 和 TM 波也具有特征阻抗，特征阻抗是指定方向上电场与磁场的幅度比值，一些数学推导表明有
+$
+Z_"TM" = beta / (omega epsilon) \
+Z_"TE" = (omega mu) / beta
+$
+
+如果代入 $beta = sqrt(k^2 - k_c^2)$，则有
+$
+Z_"TM" = sqrt(mu / epsilon) sqrt(1 - (lambda / lambda_c)^2) \
+Z_"TE" = sqrt(mu / epsilon) / sqrt(1 - (lambda / lambda_c)^2)
+$
+
+==== 截止频率和波长
+
+解亥姆霍次方程时，有
+$
+k_c^2 = k^2 - beta^2 = (m pi / a)^2 + (n pi / b)^2,
+$
+
+导出得到
+$
+beta^2 = omega^2 mu epsilon - (m pi / a)^2 - (n pi / b)^2
+$
+
+由于 $beta$ 是相位因子 $e^(j(omega t - beta z))$ 的参数，$beta$ 应当是实数，若 $beta^2 < 0$，导致 $beta$ 是虚数，那么波型会沿 $z$ 衰减，导致信号耗散。
+
+所以，对于在波导中传播的，参数为 $m, n$ 的电磁波，其具备的下限频率为 $beta = 0$ 时
+$
+lambda_c  = (2 pi) / k^2 = 2 / sqrt( (m / a)^2 + (n / b)^2 ) \
+f_c = 1 / (2 sqrt(mu epsilon)) sqrt( (m / a)^2 + (n / b)^2 )
+$
+
+所以顺带地，波导是一个高通滤波器。
+
+不同 $m, n$ 参数对应的截止波长不同，常用的如下
+
+- TE10, TE20, TE30 ...
+  截止波长为 $2a, a, 2/3 a$
+
+- TE01, TE02, TE03 ...
+  截止波长为 $2b, b, 2/3 b$
+
+- TE11, TM11
+  截止波长为 $(2a) / sqrt(1 + (a / b)^2)$
+
+这意味着，如果发射端发射的波长满足
+$
+max(a, 2b) < lambda < 2a
+$
+那么在波导中传播的电磁波只能是 TE10 模。这就是为什么 TE10 模是最常用的传输模式，也被称作主模，适当的腔体设计可以令波导中只存在 TE10 的波型。
+
+==== 主模 TE10
+
+TE10 是 $m = 1, n = 0$ 的 TE 波型，参考 TE 波型的通解 $phi_z = H_0 cos((m pi x) / a) cos((n pi y) / b)$，有主模的表达式
+$
+phi_z = H_0 cos((pi x) / a) \
+H_z = hat(z) H_0 cos((pi x) / a) e^(j (omega t - beta z))
+$
+
+此外，根据 $k_c^2 = ((m pi)/a)^2 + ((n pi)/b)^2$，还可以导出
+$
+E_x = 0 \
+E_y = hat(y) -j (omega mu pi) / ((pi/a)^2 a) H_0 sin((m pi x) / a) = -j (omega mu a) / pi H_0 sin((pi x) / a) e^(j (omega t - beta z)) \
+H_x = j (beta a) / pi H_0 sin(pi / a x) e^(j (omega t - beta z)) \
+H_y = 0
+$
+
+==== 电场/磁场的激励/耦合
+
+激励装置是在波导中产生，建立所需波型的装置；耦合是在波导中取出发来波型的装置。常用的激励有探针激励，线环激励；常用的耦合有孔耦合。
+
+探针相当于单极天线，同轴线的内导体穿过腔体壁伸入波导，作为一个以腔体壁为地面的四分之一波长单极天线，并以底面为镜像构造得到半波阵子天线。
+
+一些数学证明表明，如果将一个探针单独置于波导电场最强处（长边底面中心），那么该探针会主要激励出 TE10 波型；长边底面有两根对称探针则是 TE20 波型。
+
+线环的工作原理类似磁偶极子，当其置于短边腔体壁并具备终端开口，开口截面和横截面平行，那么其也可以激励 TE10 波型。
+
+如果在波导的壁上开个小孔，那么可以通过孔处的电场或磁场感应传导波的强度。以 TE10 为例，将一个小孔开在公共窄壁上，那么可以在此感受到磁场激励；开在公共宽壁上将带来电场激励（或磁场激励）。
+
+=== 其它形状的波导及其性质
+
+以下介绍其它常见的波导种类，并列举其重要性质，但不会再和上文一样作详细推演。
+
+==== 圆形波导
+
+圆形波导采用圆柱坐标系（$z$ 指向传播方向，$r, phi$ 在横截面上）表达其场分量，同样的求解导出有
+
+对于 TM 波（$H_z = 0$）
+$
+E_z = E_0 J_m (K_c r) cos(m phi) \
+E_r = -j (beta / K_c) E_0 J_m' (K_c r) cos(m phi) \
+E_phi = j (beta m / (K_c^2 r)) E_0 J_m (K_c r) sin(m phi) \
+H_r = -j (omega epsilon m / (K_c^2 r)) E_0 J_m (K_c r) sin(m phi) \
+H_phi = -j (omega epsilon / K_c) E_0 J_m' (K_c r) cos(m phi)
+$
+其中 $J_m (K_c r)$ 是第一类贝塞尔函数，$K_c$ 与矩形波导处相同，满足 $K_c^2 = k^2 - beta^2$。#footnote[在圆柱坐标系下对纵向场分量分离变量，角向方程要求场量是 $phi$ 的单值周期函数，周期为 $2pi$，故 $m$ 只能取非负整数，解为 $cos(m phi)$、$sin(m phi)$；径向方程是 $m$ 阶贝塞尔方程，它在 $r = 0$ 处有限的解是第一类贝塞尔函数 $J_m$（第二类贝塞尔函数在原点发散，被舍去）。]$J_m '$ 是其对径向坐标的导数，各分量省略了公共因子 $e^(j (omega t - beta z))$。由于圆波导具有旋转对称性，$cos(m phi)$ 与 $sin(m phi)$ 的任意线性组合都是解，二者场结构相同、仅极化取向不同，下文一律取 $cos(m phi)$。
+
+要令边界条件 $E_z = 0, E_phi = 0$（切向电场为 0）满足，总是有 $J_m(K_c R) = 0$，即 $K_c R = j_(m n)$，其中 $j_(m n)$ 是 $m$ 阶贝塞尔函数的第 $n$ 个零点。
+
+由此得到 TMmn 波形，$m, n$ 满足 $m = 0, 1, 2, dots.c$ 且 $n = 1, 2, 3, dots.c$（与矩形波导的 TM 波型不同，此处 $m$ 允许取 0，因为 $J_0$ 不恒为零，解仍非平凡；而贝塞尔函数的零点从第 1 个开始编号，故 $n$ 不取 0），且截止波长
+$
+lambda_c = (2pi) / K_c = (2pi R) / j_(m n)
+$
+
+典型地，对于 TM01, TM11, TM12, TM21，它们的截止波长为
+
+- TM01（$j_(01) = 2.405$）截止波长为 $2.61 R$
+- TM11（$j_(11) = 3.832$）截止波长为 $1.64 R$
+- TM12（$j_(12) = 7.016$）截止波长为 $0.90 R$
+- TM21（$j_(21) = 5.136$）截止波长为 $1.22 R$
+
+对于 TE 波（$E_z = 0$）
+$
+H_z = H_0 J_m (K_c r) cos(m phi) \
+H_r = -j (beta / K_c) H_0 J_m' (K_c r) cos(m phi) \
+H_phi = j (beta m / (K_c^2 r)) H_0 J_m (K_c r) sin(m phi) \
+E_r = j (omega mu m / (K_c^2 r)) H_0 J_m (K_c r) sin(m phi) \
+E_phi = j (omega mu / K_c) H_0 J_m' (K_c r) cos(m phi)
+$
+
+对于 TE 波，$E_z equiv 0$ 自动满足，壁面上待限制的切向电场只剩 $E_phi$（$E_r$ 是壁面的法向分量，不受限制），代入 $E_phi$ 的表达式，边界条件化为
+$
+J_m' (K_c R) = 0 quad -> quad K_c R = j_(m n)'
+$
+其中 $j_(m n)'$ 是 $m$ 阶贝塞尔函数的导数 $J_m '$ 的第 $n$ 个非零零点（$J_0 '$ 的零根 $K_c = 0$ 对应场量恒为零的平凡解，被排除），$m, n$ 的取值范围与 TM 波型相同，截止波长为
+$
+lambda_c = (2pi R) / j_(m n)'
+$
+
+典型地，对于 TE11, TE21, TE01, TE31，它们的截止波长为
+
+- TE11（$j_(11)' = 1.841$）截止波长为 $3.41 R$
+- TE21（$j_(21)' = 3.054$）截止波长为 $2.06 R$
+- TE01（$j_(01)' = 3.832$）截止波长为 $1.64 R$
+- TE31（$j_(31)' = 4.201$）截止波长为 $1.50 R$
+
+将各波型按截止波长从大到小排列，有
+$
+"TE11" (3.41 R) > "TM01" (2.61 R) > "TE21" (2.06 R) > "TE01" = "TM11" (1.64 R) > ...
+$
+
+可见圆波导的主模是 TE11，当 $2.61 R < lambda < 3.41 R$ 时波导中只有 TE11 传输，这就是它的单模工作区；给定工作波长时，应取半径 $lambda / 3.41 < R < lambda / 2.61$。相速、群速与波阻抗的表达式与矩形波导处的推导完全一致（它们只依赖 $K_c$ 或 $lambda_c$），代入对应波型的截止波长即可使用。
+
+==== 同轴线波导
+
+相较于前几种波导，同轴线的特殊之处在于其同时具备内导体和外导体，一些数学推演指出同轴线可以在介质中传导 TEM 波（$E_z = 0; H_z = 0$），且对该波型的截止频率无穷大。
+
+TEM 波的电场方向为径向，磁场方向为角向，表达式为
+$
+E_r = sqrt(mu / epsilon) I_0 / (2 pi r) e^(-j beta z) \
+H_phi = I_0 / (2 pi r) e^(-j beta z)
+$
+可以由安培环路定理和高斯定理导出。上述表达式也表明 TEM 波不具备截止频率，TEM 波毫无疑问是同轴线中的主模。
+
+同轴线中也具有高次模，例如 TE01, TE11, TM01, TM11，不希望这些高次模出现在同轴线中，因此需要合理选择同轴线尺寸，一个大概的选择原则是，对于内外半径为 $a, b$，最小传输波长为 $lambda_"min"$ 的系统，推荐满足
+$
+a + b <= lambda_"min" / pi
+$
+
+
+
+
+#line(length: 100%)
+
+以下内容亟待整理
 
 == 传输线变压器
 
@@ -523,9 +907,4 @@ $
     功率合成电路
   ]
 )
-
-
-// 6-1 2 3 4
-// 6-5 6 7
-// 6-9 11 12 14 15
 
