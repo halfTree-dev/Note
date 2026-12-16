@@ -149,8 +149,549 @@ ldd main
         /lib/ld-linux-riscv64-lp64d.so.1 (0x0000003598be8000)
 ```
 
+=== 处理并发请求
 
+并发请求指的是同一时间段内重叠处理多个请求，而不是按顺序仅当处理完成一个请求再执行下一个（这也称作串行请求），在 IO 操作和网络编程中，这很常见。
 
+==== 同步、异步和阻塞、非阻塞
+
+对于系统调用 `read`，其手册 `man read` 指出
+```sh
+EAGAIN The  file  descriptor fd refers to a file other than a socket and has been marked nonblocking (O_NONBLOCK), and the read would block.  See open(2) for further details on the O_NON-BLOCK flag.
+```
+
+当 `read` 指明的目标是一个 socket 文件且在默认阻塞模式下，那么针对该网络连接流文件进行 `read` 操作，读取字节时，当另一方不发送消息时，该调用会一直卡住，不返回任何结果，使得下面的流程不可执行。
+
+在这个过程中，无论执行 `read` 指令的 CPU 执行速度有多快，该指令在事实意义上不可完成，因为发送方想要发送的数据还未发出，即执行指令的准备条件不满足。
+
+#align(center)[
+  #box(stroke: 1pt, inset: 10pt)[
+    称对于某操作而言，涉及的准备条件不满足时，指令挂起当前线程直到其可执行的行为称作*阻塞*，这也表现为程序在本调用处卡住。
+  ]
+]
+
+对应地，当目标非 socket 文件且支持非阻塞语义 O_NONBLOCK，`read` 对应的数据还没有准备好时，调用不会卡住，`EAGAIN` 错误会被返回，表明目标未就绪，接下来的流程不会被卡住。
+
+#align(center)[
+  #box(stroke: 1pt, inset: 10pt)[
+    称对于某操作而言，涉及的准备条件不满足时，指令的返回值会指明当前未就绪的状态，并将执行流返还给操作者的行为称作*非阻塞*。
+  ]
+]
+
+当结果准备好了，以谁发起结果的交付请求，又可以将操作分为两类。
+#align(center)[
+  #box(stroke: 1pt, inset: 10pt)[
+    必须由调用者自行发起结果交付的操作被称作*同步*操作。而调用者仅发起“请求”，之后等待条件、完成交付的全过程在调用者的上下文之外（如内核/运行时），完成交付后再通知调用者的模式，被称作*非同步*操作。
+  ]
+]
+
+常见的操作模式包括同步阻塞、同步非阻塞、异步非阻塞，分别有下面三个例子。
+
+```c
+n = read(fd, buf, sizeof buf);
+```
+线程会等待 `read` 完成，然后将数据写入 `buf`。
+
+```c
+for (;;) {
+    epoll_wait(epfd, events, ...);
+    for (every fd is ready) {
+        while ((n = read(fd, buf, sizeof buf)) > 0)
+            deal_with(buf, n);
+    }
+}
+```
+`epoll_wait` 取得所有就绪的文件链表，然后由调用者执行对就绪对象的 `read`，未就绪的文件不予执行。
+
+```js
+const fs = require('fs');
+fs.readFile('/etc/hosts', (err, data) => {
+  console.log(data);
+});
+```
+`fs.readFile()` 对于 Node.JS 运行时，文件操作将被委托给 libuv。由于 JS 只包含一个主线程，在该回调前的事件队列还没有处理完毕之前，该操作无法进行。
+
+`readFile()` 的委托请求完成后。该函数下方的代码会继续执行，直到运行时将调用栈清空，执行完文件 IO，才会重新通知主线程，执行对应的回调函数 `(err, data) => {}`。
+
+==== NodeJS Javascript/Typescript 中的异步并发机制
+
+NodeJS 是 Javascript 运行时，主要由 v8 引擎和 libuv 组成，外加其它软件包等环境。
+
+v8 引擎负责将 Javascript 转换为可执行的机器码，同时维护代码的调用栈；libuv 则可以完成异步 IO、与文件系统交互，与网络模块交互，同时维护事件循环和线程池。
+
+Javascript 语言是单线程的，但是 Javascript 经常有处理并发任务的情景，例如 `setInterval` `require` `fetch`。处理并发任务的核心在于，尽管 JS 是单线程的，但是宿主运行时环境如 NodeJS 或浏览器不是。调用栈，事件循环与线程池机制可以实现并发处理机制。
+
+NodeJS 进程启动后，以下流程被触发
+
+1. 程序初始化；
+
+2. 将顶层代码，即不位于任何模块中程序的入口代码加入调用栈；
+
+  - 该过程伴随获取所有的依赖模块，主要由 `require()` 或 `import`（视语言标准）进行；
+
+  - 注册回调事件：对于 `emitter.on()`，回调函数会被加入目标的监听器表；对于 `promise.then()`，回调会被挂载到 promise 实例；对于 setTimeout/Interval，定时器会被注册，等等；
+
+3. 启动事件循环#footnote[参考 https://nodejs.org/learn/asynchronous-work/event-loop-timers-and-nexttick]，事件循环是一个循环过程，主要包含：
+
+  - pending callbacks：执行上一轮中被 poll 延迟的回调。
+
+  - idle/prepare：仅供内部使用。
+
+  - poll：执行所有就绪的 IO 回调，poll 会尽可能阻塞，除非有将要发生的 timer 事件（如 `setInterval` `setImmediate`）。
+
+  - check：执行 `setImmediate` 回调。
+
+  - close：用于关闭，终止类型的回调，例如 `socket.on("close", ...)`。
+
+  - timers：执行 `setInterval` 等定时器类型的回调。
+
+接下来，主线程将会由调用栈和事件循环接管，执行规则是，当调用栈中还有未执行完成的回调，那么主线程执行调用栈中的代码，仅当栈空时，推进事件循环。
+
+例如，对于以下 socket.io 服务器伪代码
+```js
+const io = new SocketIOServer(3000);
+const fs = require('fs/promises');
+
+async function log(line) {
+  await fs.appendFile('server.log', line + '\n');
+}
+
+io.on('connection', (socket) => {
+  log(`CONNECT ${socket.id}`);
+
+  socket.on('message', async (data) => {
+    await log(`ECHO ${socket.id}: ${data}`);
+    socket.send(data);
+  });
+
+  socket.on('disconnect', () => {
+    log(`DISCONNECT ${socket.id}`);
+  });
+});
+
+setInterval(() => {
+  log('SERVER ALIVE');
+}, 5000);
+```
+
+首先，程序开始，顶层脚本将注册 socket 文件，timer 和各个事件的监听器加入调用栈，执行完毕后事件循环阻塞在 poll，等待读取 socket 文件直到有人链接。
+
+- 期间当 timer 的 timeout=5000ms 到期时停止阻塞并将 timer 的回调 SERVER ALIVE 加入调用栈，调用栈完成文件请求后，重新回到队列。
+
+- 当客户端连接，poll 被调用，调用栈中加入 accept, connection 分发等任务，完成后再提交文件写请求，用户发来信息同理。
+
+值得注意的问题是，文件操作和网络发送是高耗时操作，事件队列显然不能承载高耗时操作，否则会影响其它任务的并发。实际上，诸如文件 IO，网络收发等异步非阻塞请求，请求会被转发到由 libuv 维护的线程池，线程池会执行真正的阻塞环节，然后再在完成时，向由 epoll 可读的 fd 管道写数据，令事件队列 poll 环节发现线程池处理完毕，将 JS 回调加入调用栈执行。
+
+```js
+socket.emit('echo', data, (ack) => {
+  console.log('对端已处理:', ack);
+});
+```
+例如，上方的代码中的发送动作本身不在事件队列中执行，实际的网络操作由线程池承担，poll 环节再在操作完成时拉起回调函数。
+
+#line(length: 100%)
+
+所以 JS 实际上拥有丰富的异步编程生态，以处理并发请求，Promise 是 JS/TS 的异步编程接口。总的来说，Promise 是一个对象，表示一个异步操作的结果。例如
+
+```js
+const p = fs.readFile('a.txt', 'utf8');
+```
+
+`p` 是异步非阻塞操作 `readFile` 的返回结果，由于 `readFile` 的真正工作需要等待文件系统就绪，所以该操作会被委托给线程池，在执行函数后无法瞬间得到结果，因此这里只能返回一个凭据，即 Promise。
+
+一个 Promise 只有有三种状态：pending、fulfilled、rejected。当返回值还没有准备好，`p` 是 `Promise {<pending>}`，而当操作完成后，`p` 会成功或失败，届时才能获取真正的返回值。
+
+因为结果产生在未来，仅有两种方式获取 Promise 中的值，一种是主动留回调函数，例如
+```js
+fs.readFile('example.txt', 'utf8')
+  .then((content) => {
+    console.log('文件内容:', content);
+  })
+  .catch((err) => {
+    console.log('失败:', err.message);
+  });
+
+console.log('这行代码不会被上方阻塞');
+```
+Promise 类型具有 `then()` 和 `catch()` 方法，可以在返回值得到时将得到的真值/错误传送给用户设置的回调。
+
+另一种是使用 `await` 关键字
+```js
+const content = await fs.readFile('a.txt', 'utf8');
+```
+
+await 所在的当前函数会被挂起，然后线程会被释放，允许继续执行其它事件循环或其它回调等，直到收到真值/错误后继续执行该函数。这等价为
+```js
+Promise.resolve(p).then((v) => {
+  the_rest_of_the_func(v)
+}, (e) => {
+  throw e;
+});
+```
+
+另外，`async` 关键字允许用户自定义异步函数，任何 async 修饰的函数，其返回值自动包装为 Promise。
+```js
+async function f1() { return 42; }
+f1();  // Promise { fulfilled: 42 }
+
+async function f1() { return 42; }
+f2();  // Promise { rejected: Error }
+```
+
+可以使用 `then` 订阅任何 async 函数，订阅者在消息就绪时取得目标；或者用 `await` 挂起直到消息就绪；也可以临时保存 Promise，稍后订阅。甚至可以令函数自行旁路交付。
+
+```js
+// 使用 then 自行订阅
+f1().then((v) => { call_back(); });
+
+// 挂起直到就绪
+const value = await f1();
+
+// 自行保存稍后订阅
+const p = f1();
+p.then((v) => { call_back(); })
+
+// 由函数自行交付
+async function f1() {
+  await do_something_async();
+  socket.send();
+}
+```
+
+==== Python 中的并发机制
+
+Python 代码受到 Python 解释器解释并直接运行，其限制比 NodeJS 要更宽松。在 Python 中处理并发有三种常用模型。
+
+===== Python.threading：抢占式多线程
+
+线程是进程中的实际运作单位，表现为一条控制流。Python.threading 允许用户在一个 Python 进程中创建多个线程。多个线程可以针对并发操作进行分别执行。
+
+创建的线程都是 OS 线程（对于 Linux 为 pthread），线程的调度由内核调度器管理。同时，Python 解释器还具备 GIL，即全局解释器锁，在任何时刻仅有一个线程可以执行 Python 字节码。所以 Python 进程中的各个线程分时间片执行，且不会同时执行致使冲突。
+
+线程调度的核心概念包含线程的执行，阻塞，锁定，事件和条件。
+
+```python
+import threading
+
+def worker(num):
+    print(f"Worker {num} started")
+
+threads = []
+for i in range(3):
+    t = threading.Thread(target=worker, args=(i,))
+    threads.append(t)
+    t.start()
+
+for t in threads:
+    t.join()
+```
+使用 `threading.Thread` 创建线程，指明工作函数，然后使用 `start()` 启动之，`join()` 会阻塞当前线程，直到指定的线程执行完成。
+
+使用 `threading.Lock` 锁定共享资源
+```python
+lock = threading.Lock()
+count = 0
+
+def increment():
+    global count
+    with lock:
+        count += 1
+
+threads = [threading.Thread(target=increment) for _ in range(10)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+print(count)  # 输出: 10
+```
+with 语法糖自动封装代码块为 try catch 结构体，在开头执行了 `lock` 的 `__enter__()`，并在 finally 部分执行了 `__exit__()` 方法。`lock` 的 `__enter__()` 即为 `acquire()`，`__exit__()` 即为 `release()`。这使得代码块中的内容同时仅能被一个线程访问。
+
+`threading.Event` 和 `threading.Condition` 可以用于线程流程控制；
+
+Event 对象是一个布尔标志，使用 `set()` 和 `clear()` 置位和复位，`is_set()` 查询。对于任何线程中，可以使用 `wait()` 方法，该方法会一直阻塞直到标志置位。
+```python
+event = threading.Event()
+
+def waiter():
+    print("Waiting for event...")
+    event.wait()
+    print("Event triggered!")
+
+t = threading.Thread(target=waiter)
+t.start()
+
+threading.Event().wait(2.0)
+event.set()
+t.join()
+```
+
+Condition 对象是一个触发器，进入 `wait()` 方法的线程（无论数量）会持续阻塞，直到有其它线程调用了 `notify(n=1)`，`n` 个正在等待的线程将继续运行（FIFO）。也可以使用 `notify_all()`。
+```python
+# 收发器模型
+import random
+from threading import Condition
+
+queue = []
+cond = Condition()
+MAX_ITEMS = 5
+
+def producer():
+    for _ in range(10):
+        with cond:
+            while len(queue) >= MAX_ITEMS:
+                cond.wait()
+            item = random.randint(1, 100)
+            queue.append(item)
+            print(f"Produced {item}")
+            cond.notify()
+
+def consumer():
+    for _ in range(10):
+        with cond:
+            while not queue:
+                cond.wait()
+            item = queue.pop(0)
+            print(f"Consumed {item}")
+            cond.notify()
+
+threading.Thread(target=producer).start()
+threading.Thread(target=consumer).start()
+```
+
+线程适合并发 IO 密集型任务，同时由锁和同步机制保证安全。但是其不适合多核 CPU 调度任务，因为 GIL 指定只能由同一时间只有一个线程执行 Python 字节码。所以如 numpy 或 scipy 带来的大型计算负载，多个计算线程不会带来增益。
+
+上文内容参考：https://www.runoob.com/python3/python-treading.html
+
+===== Python.multiprocessing：独立式多进程
+
+操作系统中的 Python 进程拥有自己的解释器实例，自己的内存空间（得益于操作系统的 MMU，虚拟内存单元），与自己的 GIL，进程间在物理层面上隔离，
+
+将 Python 字节码分配给多个 Python 进程执行，可以有效利用多核 CPU 实现真正的并行计算，同时隔离不同进程之间的故障。调度进程的跨平台手段为 Python.multiprocessing。
+
+```python
+from multiprocessing import Process
+import os
+
+# 子进程要执行的代码
+def run_proc(name):
+    print('Run child process %s (%s)...' % (name, os.getpid()))
+
+if __name__=='__main__':
+    print('Parent process %s.' % os.getpid())
+    p = Process(target=run_proc, args=('test',))
+    print('Child process will start.')
+    p.start()
+    p.join()
+    print('Child process end.')
+
+```
+使用 `Process` 创建子进程，使用 `start()` 启动，`join()` 会阻塞当前程序，直到指定的进程执行完成。
+
+```python
+import subprocess
+
+print('$ nslookup www.python.org')
+r = subprocess.call(['nslookup', 'www.python.org'])
+print('Exit code:', r)
+```
+`subprocess` 是轻量级子进程，可以用于 CLI 命令的执行。
+
+进程之间是隔离的，它们不共享内存，要传递信息可以使用 `Queue`，`Pipes`，`Manager` 和 `SharedMemory`。
+
+`Queue` 是进程安全的 FIFO 队列
+```python
+from multiprocessing import Process, Queue
+
+def worker(q):
+    q.put({"task": 1, "result": 42})      # 序列化后写入
+
+if __name__ == "__main__":
+    q = Queue()
+    p = Process(target=worker, args=(q,))
+    p.start()
+    print(q.get())                         # {'task': 1, 'result': 42}
+    p.join()
+```
+
+`Pipe` 构造一对 Connection 对象 child 和 parent，双方可以使用 `send()`（立刻返回，除非缓冲区满）和 `recv()`（阻塞直到收到消息）收发信息。
+
+```python
+from multiprocessing import Process, Pipe
+
+def worker(conn):
+    print(conn.recv())     # 收到任务
+    conn.send("done")      # 回传结果
+
+if __name__ == "__main__":
+    parent, child = Pipe()     # 双工：两端都能收发
+    p = Process(target=worker, args=(child,))
+    p.start()
+    parent.send("task-1")
+    print(parent.recv())       # done
+    p.join()
+```
+
+`Manager` 拉起一个管家进程，远程代管一个字典，任何需要访问该共享字典的进程可以向管家进程发起请求。
+
+```python
+from multiprocessing import Process, Manager
+
+def worker(d, wid):
+    result = wid * wid
+    d[wid] = result
+
+if __name__ == "__main__":
+    with Manager() as mgr:
+        d = mgr.dict()
+        ps = [Process(target=worker, args=(d, i)) for i in range(4)]
+        [p.start() for p in ps]
+        [p.join() for p in ps]
+        print(dict(d))          # {0: 0, 1: 1, 2: 4, 3: 9}
+```
+
+`SharedMemory` 开启一块共享内存以供各个进程读取
+```python
+from multiprocessing import Process, shared_memory, Lock
+import struct
+
+def reader(shm_name, lock):
+    shm = shared_memory.SharedMemory(name=shm_name)
+    with lock:
+        value = struct.unpack("d", shm.buf[:8])[0]
+    print(value)
+    shm.close()
+
+if __name__ == "__main__":
+    shm = shared_memory.SharedMemory(create=True, size=8)
+    lock = Lock()
+    p = Process(target=reader, args=(shm.name, lock))
+    p.start()
+    with lock:
+        shm.buf[:8] = struct.pack("d", 3.14)
+    p.join()
+    shm.close()
+    shm.unlink()
+```
+`struct.pack()` 允许将数据打包为字节数组，`'d'` 指明类型为 double。`unpack` 执行对应的逆操作。`[:8]` 表明取 [0, 8) 区间内的下标。
+
+当需要多核并行或隔离故障时，使用独立式多进程比较合理，但是进程间的通信更加困难，且由于每进程解释器独立，开销对应更大。
+
+===== Python.asyncio：协作式单线程
+
+如同 NodeJS 的机制，asyncio 通过 `asyncio.run(func)` 在单线程中运行一个用户态调度器，类似于 NodeJS 的事件循环。不过此处的机制仍有一些差别。
+
+首先，需要澄清 Python 的基本执行规则不会由于 `import asyncio` 而改变，仅有当执行 `asyncio.run()` 时，才会启动事件循环，并将 `func` 作为协程加入到就绪队列。仅当所有任务都终结，执行流才会从 `run()` 中跳出。
+
+事件循环主要包括
+
+- timer：如果就绪队列还有目标，设置超时值为 0；否则设置为等待距离最近定时器到期的时长。
+
+- poll：读取所有就绪的 IO，没有就绪对象则阻塞，考虑超时。
+
+- schedule：将就绪的 IO 任务和回调加入到就绪队列。
+
+- execute：执行就绪队列的所有回调。
+
+`run()` 传入 worker 函数，该函数将被置入就绪队列，然后 execute 会执行推进主函数。
+
+```python
+import asyncio
+
+async def handle(reader, writer):
+    await log("CONNECT")
+    async for data in reader:            # 逐条读客户端消息
+        await log(f"ECHO {data}")
+        writer.write(data)
+        await writer.drain()             # 等发送缓冲排空
+    await log("DISCONNECT")
+
+async def heartbeat():
+    while True:
+        await asyncio.sleep(5)           # 注册 5 秒定时器后挂起
+        await log("SERVER ALIVE")
+
+async def main():
+    asyncio.create_task(heartbeat())
+    async with await asyncio.start_server(handle, port=3000) as server:
+        await server.serve_forever()
+
+asyncio.run(main())
+```
+
+以上述 Socket 服务器为例，`serve_forever()` 会总是拉起 poll 请求 socket 文件。当成功连接，回调函数被加入就绪队列，然后回调函数也将执行回调 handle。得益于 timer 的 timeout，server 的 poll 不会一直阻塞，会在定时器到期时停止阻塞并允许 heartbeat 执行。
+
+由 `async` 指明的函数被称作协程，协程可以被转化为一个任务，任务可以在事件队列中被执行。
+
+```python
+async def f1():
+    return 42
+
+t = asyncio.create_task(f1())
+```
+使用 `create_task(func)`，指定的协程会被包装为任务投入就绪队列，队列在合适时会执行任务。
+
+类比 JS/TS 的 Promise，任务的返回值是一个 future 对象，其可能为四种状态，pending, done with result, done with exception, cancelled。与 Promise 类似，手动添加回调函数和 await 挂起都是获取就绪结果的方案。
+
+```python
+import asyncio
+
+# 模拟的高耗时操作
+async def fetch(name: str, delay: float) -> str:
+    await asyncio.sleep(delay)
+    return f"{name} 完成"
+
+def on_done(task: asyncio.Task):
+    if task.cancelled():
+        print("[回调] 任务被取消")
+    elif task.exception():
+        print(f"[回调] 失败: {task.exception()!r}")
+    else:
+        print(f"[回调] {task.result()}")
+
+async def main():
+    t = asyncio.create_task(fetch("下载A", 1.0))
+    # 添加回调获取信息
+    t.add_done_callback(on_done)
+
+    await asyncio.sleep(0.5)
+    print("该操作不会被下载 A 阻塞")
+
+    # 挂起直到信息返回
+    r = await t
+    print(f"[await] {r}")
+
+asyncio.run(main())
+```
+
+注意，Python 不像 NodeJS 一样，自动将高延迟 IO 发配到 libuv 线程池，该步骤需要手动执行。许多的 Python IO 库在设计之初即为非阻塞操作，如 `aiofiles`，但是针对无法非阻塞化的目标，需要手动投入线程池。
+
+```python
+import asyncio, time
+from concurrent.futures import ThreadPoolExecutor
+
+# 模拟长延迟阻塞
+# time.sleep 不被事件循环的 timer 考虑到 timeout，所以该代码会切实卡住循环一秒钟
+def blocking_work(x: int) -> int:
+    time.sleep(1)
+    return x * x
+
+async def main():
+    loop = asyncio.get_running_loop()
+    pool = ThreadPoolExecutor(max_workers=4)
+
+    # 使用 await 挂起并将目标置入线程池，直到执行完毕
+    r = await loop.run_in_executor(pool, blocking_work, 7)
+    print(f"[await] {r}")
+
+    # 将线程池提交打包为 future，并添加回调
+    af = asyncio.wrap_future(pool.submit(blocking_work, 5))
+    af.add_done_callback(lambda f: print(f"[循环回调] {f.result()}"))
+
+    await asyncio.sleep(2)
+    pool.shutdown()
+
+asyncio.run(main())
+```
 
 === Linux 终端工作流
 
@@ -662,6 +1203,45 @@ subnet 192.168.56.0 netmask 255.255.255.0 {
 }
 ```
 
+==== 在终端中进行版本管理
+
+当然是使用 git
+
+工作区，暂存区，版本库。
+
+add, commit, reset
+- 对于 git reset，--soft [--mixed] --hard <commit>，它们移动 HEAD 指针到目标，但在暂存区，工作目录的重置上有差别。
+- --mixed 会将文件的暂存区状态变为提交时的状态，所有的工作区改动都被视作未提交。
+- --hard 会重置一切。
+
+log, reflog
+- 查看日志
+
+remote, push, fetch, pull
+- 远程
+
+stash
+- 创建快照
+
+branch, checkout, merge
+- git branch; git branch -d
+- git checkout <分支>; git checkout -- <文件>
+- git merge
+
+rebase
+- 变基，当默认 merge 时，从某支线的 B merge 到主线 A 得到 C，C 具有两个父节点，所以合并图包含菱形。
+- rebase 选项将会寻找两条线的共同父节点 M，然后将支线直到 M 之前的所有提交全部嫁接到 A 后，然后 HEAD 指向 B。所有的冲突都需要合并。
+- 会用于你的 feature 同步前进的 main 时（git rebase origin/main; git rebase main（位于 feature 上））
+- git rebase -i 启用交互式变基。
+
+cherry-pick
+- 选择性地将某些提交应用到当前分支上。
+git checkout master;
+git cherry-pick f;
+
+tag
+- git tag 创建标签
+
 ==== 在终端中检查网络通信
 
 ===== 检查 SSH 终端
@@ -1043,6 +1623,27 @@ sudo tcpdump -i eth1 -nn -e -v
 ```
 这是正常的设备数据交换过程，从 `192.168.50.1` 的临时端口 `39152` 向目标 `192.168.50.99.22` 发起了 SSH 连接，Flags [P.] 表明这是个要转交给应用层的数据包，win 表明接收窗口长度，length 表明包体长度。
 
+例：从 VPS 主持的 Mosquitto 服务开放在 8883 端口，有抓包
+```sh
+root@iZ2vchdaw3qhsyl3gtp75jZ:~# sudo tcpdump -nn port 8883
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+11:59:08.715767 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 118037037:118037347, ack 6129616, win 501, options [nop,nop,TS val 2537343527 ecr 3173676726], length 310
+11:59:08.715807 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 310, win 7844, options [nop,nop,TS val 3173677004 ecr 2537343527], length 0
+11:59:09.421978 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 310:437, ack 1, win 501, options [nop,nop,TS val 2537344232 ecr 3173677004], length 127
+11:59:09.422021 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 437, win 7844, options [nop,nop,TS val 3173677710 ecr 2537344232], length 0
+11:59:09.716663 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 437:677, ack 1, win 501, options [nop,nop,TS val 2537344527 ecr 3173677710], length 240
+11:59:09.716705 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 677, win 7844, options [nop,nop,TS val 3173678005 ecr 2537344527], length 0
+11:59:09.733963 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 677:1228, ack 1, win 501, options [nop,nop,TS val 2537344543 ecr 3173678005], length 551
+11:59:09.733985 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 1228, win 7844, options [nop,nop,TS val 3173678022 ecr 2537344543], length 0
+11:59:10.218711 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 1228:1539, ack 1, win 501, options [nop,nop,TS val 2537345028 ecr 3173678022], length 311
+11:59:10.218755 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 1539, win 7844, options [nop,nop,TS val 3173678507 ecr 2537345028], length 0
+11:59:10.420847 IP 124.115.173.187.25485 > 172.29.182.8.8883: Flags [P.], seq 1539:1666, ack 1, win 501, options [nop,nop,TS val 2537345231 ecr 3173678507], length 127
+11:59:10.420886 IP 172.29.182.8.8883 > 124.115.173.187.25485: Flags [.], ack 1666, win 7844, options [nop,nop,TS val 3173678709 ecr 2537345231], length 0
+```
+抓包得到的包是 IP 协议的，为地址层协议，有较长 payload，但是不包括任何传输层协议，如 TCP。
+这是因为该 MQTT 通信采用了客户端证书，而 tcpdump 面对加密数据流无法解析，故仅能捕捉到数据流，无法查看明文。
+
 ===== 关于 WSL2 的网络架构
 
 WSL2 是 Windows 自带的 Linux 虚拟机系统，其运行在 Hyper-V 与 Windows 虚拟机平台上，其作为一台轻量级虚拟机，运行真正的 Linux 内核。
@@ -1096,6 +1697,8 @@ Wireshark 也是强大的网络监视工具，tcpdump 和 Wireshark 基于同一
 抓包界面默认显示精简信息，统计 -> 会话选项卡可以查看详细捕获属性。
 
 过滤器输入框支持 BPF 语法，这点与 tcpdump 完全一致。
+
+- 注意，通过 Ctrl + K 呼出的设备选择界面，界面下方有捕获过滤器，这个框支持 BPF 语法。与之不同的是捕获数据界面上方的输入框，那是显示过滤器，这个过滤器另有一套语法，主要区别记录在下方
 
 - 注意，端口过滤语法需要 tcp.port == 5000，而非 port 5000
 

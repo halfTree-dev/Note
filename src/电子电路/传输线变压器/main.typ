@@ -422,7 +422,7 @@ $
 nabla^2 E - mu epsilon (partial^2 E) / (partial t^2) = 0
 $
 
-假设 $E(vec(r), t) = "Re"[E(vec(r)) exp(j omega t)]$，那么 $partial^2 E / partial t^2 = - omega^2 E$，所以方程化为
+假设 $E(vec(r), t) = "Re"[E(vec(r)) exp(j omega t)]$，那么 $(partial^2 E) / (partial t^2) = - omega^2 E$，所以方程化为
 $
 nabla^2 E + k^2 E = 0
 $
@@ -762,7 +762,7 @@ $
 a + b <= lambda_"min" / pi
 $
 
-
+== 平面传输线
 
 
 #line(length: 100%)

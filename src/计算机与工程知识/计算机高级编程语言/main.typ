@@ -3,36 +3,315 @@
 
 == 计算机高级编程语言
 
-计算机高级编程语言是指那些抽象程度较高、接近人类语言的编程语言，相较于先前讨论的汇编语言，计算机高级编程语言提供了更丰富的语法和功能，使得程序员能够更高效地编写代码。
+=== Typescript 中的类型检查
 
-高级编程语言要转化为计算机能够理解和执行的机器码，有两种主流的实现方式：编译和解释；编译是将高级语言代码一次性翻译成机器码，生成一个可执行文件；解释则是逐行读取高级语言代码，并在运行时将其翻译成机器码并执行。
+作为 JS 的超集，TS 为 JS 引入了开发与编译期的类型检查。有必要了解 TS 的类型系统以充分发挥该语言的类型安全特性。
 
-- 编译
+==== Typescript 中的类型种类
 
-  要将高级语言代码编译成机器码，通常需要一个编译器（Compiler），它是一个专门的软件工具，用于将高级语言代码翻译成机器码。简言之，编译器获取源代码，产生一个二进制文件。
+Typescript 具备七种原始类型，分别是 `string` `number` `boolean` `null` `undefined` 以及 `symbol` 和 `bigint`。
 
-  // 在此叙述一些关于编译的基本细节
+使用 `typeof` 关键字可以解析变量或表达式的类型，返回一个 `string` 表明结果。
+```ts
+let val1: number = 30
 
-- 解释
+console.log(`val1 = ${val1}, typeof val1 = ${typeof val1}`)
+console.log(`typeof(typeof val1) = ${typeof typeof val1}`)
+```
+```sh
+val1 = 30, typeof val1 = number
+typeof(typeof val1) = string
+```
 
-  解释器（Interpreter）是一种软件工具，用于逐行读取，解释并直接执行高级语言代码；
+`undefined` 出现于变量初始化但是没有赋值，或可选参数没有填入，或 `?.` 访问字段不存在时。`null` 是表明空值，可以由用户传入。
 
-  // 在此叙述一些关于解释的基本细节
+可以使用集合构造语法来构造类型集合，例如，指明联合类型、数组、元组
+```ts
+let val2: string | number = "12"
+val2 = 12
 
-=== C
+let val3: (number | boolean)[] = [1, 14, false, true]
+console.log(`val3[0] = ${val3[0]}, type = ${typeof val3[0]}`)
+console.log(`val3[2] = ${val3[2]}, type = ${typeof val3[2]}`)
 
-C 语言是一种通用的、面向过程式的计算机程序设计语言，其具有高可靠、高性能、可移植的特点。广泛用于系统编程、嵌入式开发、操作系统内核开发等领域；C 语言的设计原则是“信任程序员、保持简洁、贴近硬件、追求高效”。
+let val4: [number, string, boolean] = [17, "YK", false]
+```
 
+除了上述的基本类型和联合类型，还有一类特殊类型为对象类型，对象是一系列字段和方法的集合，统称 `object`，对象类型可以由类实例化得到，也可以由 `{}` 大括号定义。
+```ts
+class Counter {
+    count: number = 0
+    increase() {
+        this.count += 1
+    }
+}
 
+const a = new Counter();
+const b = {
+    count: 0,
+    increase() {
+        this.count += 1
+    }
+}
 
-=== Python
+console.log(typeof a, typeof b)
+```
+```sh
+object object
+```
 
-=== Javascript & TypeScript
+==== Typescript 中的类型检查
 
-// ref 属性可以映射 HTML 组件为 ref 对象
+类型检查发生于任何赋值时机，当赋值时，右值对应的类型是左值承诺接受类型的子元素或子集，例如
+```ts
+let target: string | number = 42
+```
+`42` 作为 `number` 类型的字面量，是 `string | number` 联合类型的子集，所以赋值合法。
 
-=== CSharp
+像这样右值的类型是左值的子集的赋值规则，被称作协变。
 
+有时，右值的类型是左值的子集反而造成不安全行为，例如
+```ts
+type Handler = (arg: string | number) => string
+const handler: Handler = (arg: string) => {
+    return `Wrapped: ${arg}`
+}
+```
+```sh
+错误: 不能将类型“(arg: string) => string”分配给类型“Handler”。
+  参数“arg”和“arg” 的类型不兼容。
+    不能将类型“string | number”分配给类型“string”。
+      不能将类型“number”分配给类型“string”。
+```
+
+因为 `Handler` 本身被设计用于接收 `string | number` 类型的参数，但是传入实例的接受能力仅限于 `string`，无法完成承诺。
+
+对应的，反过来就合法
+```ts
+type Handler = (arg: string) => string
+const handler: Handler = (arg: string | number) => {
+    return `Wrapped: ${arg}`
+}
+```
+像这样，左值的成分是右值成分的子集的赋值规则，被称作逆变。
+
+协变和逆变的准则依据情况不同分而使用，其主要用于令赋值一端满足被赋值一端的承诺。
+
+Typescript 还提供了 `unknown` 与 `never` 类型，象征集合中的全集和空集
+```ts
+let val5: unknown
+console.log(`val = ${val5}, type = ${typeof val5}`)
+
+// 全部合法
+val5 = 42
+val5 = "Hello"
+val5 = { "key": 114 }
+console.log(`val = ${val5}, type = ${typeof val5}`)
+```
+
+```ts
+type Shape = "circle" | "square"
+function checkShape(shape: Shape) {
+    switch (shape) {
+        case "circle":
+            console.log("It's circle")
+            break
+        case "square":
+            console.log("It's square")
+            break
+        default:
+            const result: never = shape
+            break
+    }
+}
+```
+
+类型关键字 `any` 用来表明该变量上的类型不需要类型检查，编译器不为此报错。当然，对应的赋值也不一定安全。需要注意的是对于未显式指定类型，也并未赋初始值的变量，变量自动归为 `any` 类型。
+```ts
+let test: any = 10086
+const victim: string = test
+```
+
+类型关键字 `void` 用于函数的返回值，表明其没有返回值或返回值不重要，其也可以用于显式丢弃返回值。
+```ts
+function returnAdd1(a: number): number {
+    return a + 1
+}
+void returnAdd1(5)
+```
+
+==== Typescript 中的 object, interface 和 class
+
+对象在 TS 中都归属于 object 类型，由于对象内含成员可能不同，故 object 量之间是否可以协变或逆变还要取决其内部成员情况。
+
+Typescript 会在对象赋值后对其成员也进行类型推断，例如
+```ts
+const obj = {
+    color: "red",
+    count: 67,
+    handler: (val: number) => {
+        return val + 1
+    }
+}
+
+// 悬停鼠标到 obj 后显示推断的成员成分
+// const obj: {
+//  color: string;
+//  count: number;
+//  handler: (val: number) => number;
+// }
+```
+所以，`obj` 是一个 `object`，且包含 `color` 和 `count` 两个字段，以及方法 `handler`。
+
+使用 interface 可以指定一类接口，作为对象类型别称，只能接受包含特定成员的 `object` 类。
+```ts
+interface IObj1 {
+    color: string,
+    count: number,
+    handler: (val: number) => number
+}
+const instance: IObj1 = obj
+```
+
+对于对象，传入字段必须满足接口的承诺，接口中的字段与方法应当实现；同时其字段满足协变原则，其方法参数满足逆变原则，方法返回值满足协变原则。
+
+```ts
+interface IObj2 {
+    color: string
+}
+const instance2: IObj2 = obj
+// 尽管接口只定义 color，但是 obj 包含 color，满足承诺，且 string 对应类型正确
+
+interface IObj3 {
+    color: string,
+    alive: boolean
+}
+const instance3: IObj3 = obj
+// 接口定义的 alive 不被满足，这行赋值不通过
+
+interface IObj4 {
+    handler: (val: number | string) => number
+}
+const instance4: IObj4 = obj
+// 接口明明接受 number | string，但 obj handler 只接受 number，无法兑现，逆变原则不满足，这行赋值不通过
+```
+
+接口之间可以使用 `extends` 关键字互相继承
+```ts
+interface A {
+    x: number;
+}
+
+interface B {
+    y: string;
+}
+
+interface C extends A, B {
+    z: boolean;
+}
+```
+此时 `C` 接口承诺具备三个字段 `x` `y` `z`。
+
+接口的继承不允许同名字段之间的类型互相冲突，但对于同名方法而言，多接口继承会被认定为重载
+```ts
+interface A {
+    x: string;
+}
+interface B {
+    x: number;
+}
+interface E extends A, B {}
+// 编译器报错
+
+interface A {
+    render(x: string): void;
+}
+interface B {
+    render(x: number): void;
+}
+interface C extends A, B {}
+// C 的 render 具备 +1 重载，两个方法分别接受 string，number
+```
+
+使用 `class` 声明类，类中可定义字段、构造函数，方法。运行时会为每个类依照字段和方法设定创建一个原型对象 `ClassName.prototype`。
+
+当使用 `new` 关键字实例化对象时，该对象的字段按照定义被独立创建，同时对象的方法从 `prototype` 中直接提取。
+
+```ts
+class Counter {
+    count: number = 0
+    increase() {
+        this.count += 1
+    }
+}
+
+const a = new Counter();
+console.log(typeof Counter.prototype)
+console.log(a.increase === Counter.prototype.increase)
+```
+```sh
+object
+true
+```
+
+对象可以继承其它对象，继承时
+```ts
+class Counter {
+    count: number = 0
+    increase() {
+        this.count += 1
+    }
+    reset(): void {
+        this.count = 0
+    }
+}
+
+class AdvancedCounter extends Counter {
+    increase(): void {
+        this.count += 2
+    }
+}
+
+const a = new AdvancedCounter();
+
+console.log(a.increase === AdvancedCounter.prototype.increase)
+console.log(a.reset === Counter.prototype.reset)
+```
+实例的方法会按照继承对象的原型链一路查找到最后重载的对象的原型方法。
+```sh
+true
+true
+```
+
+使用 `instanceof` 关键字可以查看实例的原型链中是否包含指定类，可用于进行类型守卫
+```ts
+console.log(a instanceof Counter)
+```
+```sh
+true
+```
+
+对象可以实现接口，使用 `implements` 关键字，这在编译期效果体现为对象中需要实现接口对应的方法。
+
+==== Typescript 中的类型别名 type
+
+`type` 可以表明类型别名。类型别名可以作用于基本类型，各类派生类型，与对象类型。可以结合泛型建立类型
+```ts
+type ID = string | number;
+type Point = { x: number; y: number };
+type MathOperation = (a: number, b: number) => number;
+type Result<T> = { success: boolean; data?: T; error?: string };
+```
+
+Typescript 还具备工具类型，其本质是 TypeScript 内置的一系列衍生类型。例如
+```ts
+type Readonly<T> = { readonly [P in keyof T]: T[P] };
+type Partial<T> = { [P in keyof T]?: T[P] };
+type Required<T> = { [P in keyof T]-?: T[P]; };
+```
+`Readonly` 将所有属性设置为只读；`Partial` 设置所有属性为可选；`Required` 设置所有属性为必填。
+
+可以通过 Ctrl + 鼠标 选中工具类型名查看其在 TS declare 文件中的原定义。
 
 === HTML, CSS 和 Vue.js
 
